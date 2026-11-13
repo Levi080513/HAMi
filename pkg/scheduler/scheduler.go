@@ -290,6 +290,24 @@ func (s *Scheduler) onDelNode(obj any) {
 	}
 }
 
+// onUpdateNode notifies register promptly when the hami.io/device-cordon
+// annotation changes, instead of waiting up to 15s for
+// RegisterFromNodeAnnotations' ticker. It ignores every other node change;
+// those still reach register on the ticker, same as before.
+func (s *Scheduler) onUpdateNode(oldObj, newObj any) {
+	oldNode, ok := oldObj.(*corev1.Node)
+	if !ok {
+		return
+	}
+	newNode, ok := newObj.(*corev1.Node)
+	if !ok {
+		return
+	}
+	if oldNode.Annotations[nvidia.DeviceCordonAnnotation] != newNode.Annotations[nvidia.DeviceCordonAnnotation] {
+		s.doNodeNotify()
+	}
+}
+
 // cleanupNodeUsage removes the node from overviewstatus maps
 // to ensure metrics no longer report data for deleted nodes.
 func (s *Scheduler) cleanupNodeUsage(nodeID string) {
@@ -370,6 +388,7 @@ func (s *Scheduler) Start() error {
 	}
 	nodeEventHandlerRegistration, err := informerFactory.Core().V1().Nodes().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    func(_ any) { s.doNodeNotify() },
+		UpdateFunc: s.onUpdateNode,
 		DeleteFunc: s.onDelNode,
 	})
 	if err != nil {
@@ -466,6 +485,7 @@ func (s *Scheduler) register(labelSelector labels.Selector, printedLog map[strin
 	for _, val := range rawNodes {
 		nodeNames = append(nodeNames, val.Name)
 		klog.V(5).InfoS("Processing node", "nodeName", val.Name)
+		s.refreshCordonAnnotation(val)
 
 		for devhandsk, devInstance := range device.GetDevices() {
 			klog.V(5).InfoS("Checking device health", "nodeName", val.Name, "deviceVendor", devhandsk)
@@ -553,6 +573,30 @@ func (s *Scheduler) register(labelSelector labels.Selector, printedLog map[strin
 
 	// Set synced to true only after getNodeUsage() succeeds
 	s.synced = true
+}
+
+// refreshCordonAnnotation keeps the scheduler's cached Node in step with the
+// hami.io/device-cordon annotation on the live, listed Node, independent of
+// each vendor's CheckHealth/needUpdate signal in the loop above. Without this,
+// a cordon or uncordon written to an otherwise-steady node (same GPU count,
+// same register annotation) is silently ignored, because no vendor ever
+// reports needUpdate for a cordon-only change.
+func (s *Scheduler) refreshCordonAnnotation(node *corev1.Node) {
+	cached, err := s.GetNode(node.Name)
+	if err != nil || cached.Node == nil {
+		// Not yet in the cache (or a cache miss); the addNode path below, on
+		// first registration, will set the cordon value, so there is nothing
+		// to refresh yet.
+		return
+	}
+	liveCordon := node.Annotations[nvidia.DeviceCordonAnnotation]
+	cachedCordon := cached.Node.Annotations[nvidia.DeviceCordonAnnotation]
+	if liveCordon == cachedCordon {
+		return
+	}
+	klog.InfoS("Refreshing cached node for device-cordon annotation change",
+		"nodeName", node.Name, "from", cachedCordon, "to", liveCordon)
+	s.refreshNodeAnnotation(node.Name, nvidia.DeviceCordonAnnotation, node)
 }
 
 func (s *Scheduler) updateSchedulerLabel() {
