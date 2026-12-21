@@ -149,10 +149,10 @@ func (s *Scheduler) DeviceCordons() map[string]NodeDeviceCordon {
 	if !s.synced || !s.leaderManager.IsLeader() {
 		return nil
 	}
-	s.nodeManager.mutex.RLock()
-	defer s.nodeManager.mutex.RUnlock()
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
 	result := make(map[string]NodeDeviceCordon)
-	for name, info := range s.nodeManager.nodes {
+	for name, info := range s.nodes {
 		if info == nil || info.Node == nil || len(info.Devices[nvidia.NvidiaGPUDevice]) == 0 {
 			continue
 		}

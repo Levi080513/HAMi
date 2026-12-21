@@ -18,6 +18,7 @@ package scheduler
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,17 +57,14 @@ const cordonTestNodeName = "cordon-node"
 // GPU-1. An empty cordon leaves the annotation off. The register annotation and
 // allocatable are the same in every call, as on a node whose GPUs are steady.
 func cordonTestNode(cordon string) *corev1.Node {
-	var devs string
-	for i := range 2 {
-		if i > 0 {
-			devs += ","
-		}
-		devs += fmt.Sprintf(`{"id":"GPU-%d","count":10,"devmem":40960,"devcore":100,"type":"NVIDIA","health":true,"mode":"hami-core","numa":0,"index":%d,"devicevendor":"NVIDIA"}`, i, i)
+	var devs [2]string
+	for index := range devs {
+		devs[index] = fmt.Sprintf(`{"id":"GPU-%d","count":10,"devmem":40960,"devcore":100,"type":"NVIDIA","health":true,"mode":"hami-core","numa":0,"index":%d,"devicevendor":"NVIDIA"}`, index, index)
 	}
 	n := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        cordonTestNodeName,
-			Annotations: map[string]string{nvidia.RegisterAnnos: "[" + devs + "]"},
+			Annotations: map[string]string{nvidia.RegisterAnnos: "[" + strings.Join(devs[:], ",") + "]"},
 		},
 	}
 	if cordon != "" {
