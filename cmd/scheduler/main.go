@@ -148,6 +148,7 @@ func start() error {
 	router.POST("/webhook", routes.WebHookRoute())
 	router.GET("/healthz", routes.HealthzRoute())
 	router.GET("/readyz", routes.ReadyzRoute(sher))
+	router.GET("/device-cordons", routes.DeviceCordonsRoute(sher))
 	klog.Info("listen on ", config.HTTPBind)
 
 	if enableProfiling {

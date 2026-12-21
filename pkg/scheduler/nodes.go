@@ -24,6 +24,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/Project-HAMi/HAMi/pkg/device"
+	"github.com/Project-HAMi/HAMi/pkg/device/nvidia"
 	"github.com/Project-HAMi/HAMi/pkg/scheduler/policy"
 )
 
@@ -134,6 +135,37 @@ func (m *nodeManager) refreshNodeAnnotation(nodeID, key string, node *corev1.Nod
 		existing.Node.Annotations = make(map[string]string)
 	}
 	existing.Node.Annotations[key] = value
+}
+
+type NodeDeviceCordon struct {
+	UID     string   `json:"uid"`
+	Devices []string `json:"devices"`
+	Cordon  string   `json:"cordon"`
+}
+
+func (s *Scheduler) DeviceCordons() map[string]NodeDeviceCordon {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	if !s.synced || !s.leaderManager.IsLeader() {
+		return nil
+	}
+	s.nodeManager.mutex.RLock()
+	defer s.nodeManager.mutex.RUnlock()
+	result := make(map[string]NodeDeviceCordon)
+	for name, info := range s.nodeManager.nodes {
+		if info == nil || info.Node == nil || len(info.Devices[nvidia.NvidiaGPUDevice]) == 0 {
+			continue
+		}
+		state := NodeDeviceCordon{
+			UID:    string(info.Node.UID),
+			Cordon: info.Node.Annotations[nvidia.DeviceCordonAnnotation],
+		}
+		for _, card := range info.Devices[nvidia.NvidiaGPUDevice] {
+			state.Devices = append(state.Devices, card.ID)
+		}
+		result[name] = state
+	}
+	return result
 }
 
 func (m *nodeManager) rmNodeDevices(nodeID string, deviceVendor string) {

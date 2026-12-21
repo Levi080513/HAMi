@@ -172,6 +172,23 @@ func HealthzRoute() httprouter.Handle {
 	}
 }
 
+func DeviceCordonsRoute(sched *scheduler.Scheduler) httprouter.Handle {
+	return func(writer http.ResponseWriter, _ *http.Request, _ httprouter.Params) {
+		writer.Header().Set("Cache-Control", "no-store")
+		cordons := sched.DeviceCordons()
+		if cordons == nil {
+			http.Error(writer, "scheduler cache not ready", http.StatusServiceUnavailable)
+			return
+		}
+		payload, err := json.Marshal(cordons)
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeResponse(writer, http.StatusOK, payload)
+	}
+}
+
 func ReadyzRoute(s *scheduler.Scheduler) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		klog.V(5).Infoln("Readiness check endpoint hit")

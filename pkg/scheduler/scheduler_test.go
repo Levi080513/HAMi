@@ -1386,6 +1386,44 @@ func (m *registerMockDevice) Fit(_ []*device.DeviceUsage, _ device.ContainerDevi
 	return false, nil, ""
 }
 
+func TestRegisterDeviceCordonWithoutInventoryChange(t *testing.T) {
+	previousDevices, previousClient := device.DevicesMap, client.KubeClient
+	t.Cleanup(func() {
+		device.DevicesMap, client.KubeClient = previousDevices, previousClient
+	})
+	card := device.DeviceInfo{ID: "GPU-0", Type: nvidia.NvidiaGPUDevice, DeviceVendor: nvidia.NvidiaGPUDevice, Health: true, Count: 1}
+	device.DevicesMap = map[string]device.Devices{
+		nvidia.NvidiaGPUDevice: &registerMockDevice{nodeDevices: []*device.DeviceInfo{&card}, health: true},
+	}
+	t.Setenv("POD_NAMESPACE", "default")
+	t.Setenv("POD_NAME", "scheduler-0")
+	client.KubeClient = fake.NewClientset()
+	scheduler := NewScheduler()
+	scheduler.kubeClient = client.KubeClient
+	factory := informers.NewSharedInformerFactory(client.KubeClient, time.Hour)
+	scheduler.podLister = factory.Core().V1().Pods().Lister()
+	scheduler.nodeLister = factory.Core().V1().Nodes().Lister()
+	index := factory.Core().V1().Nodes().Informer().GetIndexer()
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", UID: "uid-1", Annotations: map[string]string{"other": "cached"}}}
+	scheduler.addNode(node.Name, &device.NodeInfo{ID: node.Name, Node: node, Devices: map[string][]device.DeviceInfo{nvidia.NvidiaGPUDevice: {card}}})
+	require.Nil(t, scheduler.DeviceCordons())
+	for _, value := range []string{"GPU-0", ""} {
+		current := node.DeepCopy()
+		current.Annotations["other"] = "unrelated update"
+		if value != "" {
+			current.Annotations[nvidia.DeviceCordonAnnotation] = value
+		}
+		require.NoError(t, index.Update(current))
+		scheduler.register(labels.Everything(), map[string]bool{})
+		got, err := scheduler.GetNode(node.Name)
+		require.NoError(t, err)
+		require.Equal(t, value, got.Node.Annotations[nvidia.DeviceCordonAnnotation])
+		require.Equal(t, "cached", got.Node.Annotations["other"])
+		require.Equal(t, card.ID, got.Devices[nvidia.NvidiaGPUDevice][0].ID)
+		require.Equal(t, NodeDeviceCordon{UID: "uid-1", Devices: []string{"GPU-0"}, Cordon: value}, scheduler.DeviceCordons()[node.Name])
+	}
+}
+
 func TestRegisterSkipsCleanupForUntrackedVendor(t *testing.T) {
 	oldDevicesMap := device.DevicesMap
 	defer func() { device.DevicesMap = oldDevicesMap }()
